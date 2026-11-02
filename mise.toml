@@ -55,11 +55,39 @@ run = "go build ./..."
 
 [tasks.ci]
 description = "Run full CI pipeline"
-depends = ["format:check", "lint", "build", "test", "proto:check", "docs:check"]
+depends = ["format:check", "lint", "build", "test", "proto:check", "conformance:check", "docs:check"]
 
 [tasks."core:version"]
 description = "Print the core release tag the bindings are pinned to"
 run = "yq -r '.inputs[0].tag' buf.gen.yaml"
+
+[tasks."conformance:check"]
+description = "Verify vendored conformance fixtures match core at the pinned tag"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Shared cross-SDK fixtures live in core's sdk/conformance/. A copy sits next
+# to the tests that read it, and must match core at the pinned tag.
+TAG=$(yq -r '.inputs[0].tag' buf.gen.yaml)
+BASE="https://raw.githubusercontent.com/NVIDIA/OpenShell/$TAG/sdk/conformance"
+FAILED=0
+
+for local in openshell/v1/oidc/testdata/oauth-client-credentials.json; do
+  name=$(basename "$local")
+  if ! curl -fsSL "$BASE/$name" | diff -u - "$local"; then
+    echo "ERROR: $local differs from core $TAG sdk/conformance/$name"
+    FAILED=1
+  fi
+done
+
+if [ "$FAILED" -ne 0 ]; then
+  echo "Copy the fixture from core at $TAG and adjust the tests."
+  exit 1
+fi
+
+echo "Conformance check passed: fixtures match core $TAG."
+"""
 
 [tasks."docs:check"]
 description = "Verify every public package has a docs page"
