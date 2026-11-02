@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/NVIDIA/OpenShell/sdk/go/openshell/v1/gateway"
+	"github.com/ai-openshell/sdk-go/openshell/v1/gateway"
 )
 
 // --- T021: Login entry point tests ---
