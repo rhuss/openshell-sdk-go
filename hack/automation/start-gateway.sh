@@ -43,7 +43,8 @@ semver=${tag#v}
 mkdir -p "$state"
 echo "$tag" >"$state/core-version"
 
-# Core pushes images after tagging; a proposal can be faster than that.
+# Core pushes images after tagging. core-watch proposes a tag only once its
+# images exist, so this wait matters for manual runs against a fresh tag.
 # shellcheck source=hack/automation/core-registry.sh
 . "$(dirname "${BASH_SOURCE[0]}")/core-registry.sh"
 for i in $(seq 1 15); do

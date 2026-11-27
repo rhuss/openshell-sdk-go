@@ -15,7 +15,9 @@
 #
 # Skips the tag when branch core/<tag> exists on origin or any PR from it
 # exists (merged or closed), so a closed proposal is never reopened. When the
-# core tag no longer exists, closes an open proposal for it.
+# core tag no longer exists, closes an open proposal for it. Defers the tag
+# (exit 0, nothing pushed) until core has published its gateway, supervisor
+# and sandbox images for it, so the next core-watch run retries.
 # Git identity and GH_TOKEN come from the environment (the App in CI).
 set -euo pipefail
 
@@ -83,6 +85,41 @@ if [ -n "$prev" ]; then
   exit 0
 fi
 
+# Core creates the tag before its release build and publishes the versioned
+# images only after the whole build succeeds: minutes later, hours later
+# after a re-run, or never for a failed candidate. The proposal's E2E lane
+# needs them, and a pushed branch is never proposed again, so defer the tag
+# until they exist. Only a 404 means "not yet"; any other failure stops.
+# shellcheck source=hack/automation/core-registry.sh
+. "$here/core-registry.sh"
+version=${tag#v}
+registry=
+for r in $core_registries; do
+  status=$(core_manifest_status "$r" gateway "$version") || die "looking up $r/gateway:$version failed"
+  case $status in
+  200) registry=$r; break ;;
+  404) ;;
+  *) die "looking up $r/gateway:$version returned HTTP $status" ;;
+  esac
+done
+if [ -z "$registry" ]; then
+  echo "The core gateway image for $tag is not published yet; skipping, the next run retries."
+  exit 0
+fi
+missing=
+for component in supervisor sandbox; do
+  status=$(core_manifest_status "$registry" "$component" "$version") || die "looking up $registry/$component:$version failed"
+  case $status in
+  200) ;;
+  404) missing="$missing $component" ;;
+  *) die "looking up $registry/$component:$version returned HTTP $status" ;;
+  esac
+done
+if [ -n "$missing" ]; then
+  echo "Core images for $tag are not published yet (missing in $registry:$missing); skipping, the next run retries."
+  exit 0
+fi
+
 git fetch --quiet origin
 git rev-parse --verify --quiet "$base^{commit}" >/dev/null || die "base $base is not a commit"
 old=$(git show "$base:buf.gen.yaml" | yq -r '.inputs[0].tag')
@@ -146,10 +183,6 @@ fi
 generated=$(git diff --stat "$base" "$branch" -- proto/ | tail -1 | sed "s/^ *//")
 fixtures=$(cat "$work/fixtures.txt")
 
-# shellcheck source=hack/automation/core-registry.sh
-. "$here/core-registry.sh"
-# A fresh tag's images may not be pushed yet; new releases go to Quay.
-registry=$(core_registry "${tag#v}") || registry=quay.io/ai-openshell
 body="$work/body.md"
 # Values are inserted as is and never scanned again, so upstream text such as
 # "{{GH_TOKEN}}" in the proto diff stays literal (fill-template.sh).
